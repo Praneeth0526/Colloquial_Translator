@@ -1,0 +1,51 @@
+# Project-specific files
+train.kn
+kn.txt
+Zips/
+NTREX_kn_en_benchmark/
+
+# Virtual environments
+venv/
+env/
+.env
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Python cache files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Data files (if you want to exclude large datasets)
+data/
+*.csv
+*.json
+
+# Document files
+*.pdf
+*.docx
+*.doc
+*.pptx
+*.ppt
+*.xlsx
+*.xls
+
+# Model files
+models/
+*.pt
+*.pth
+*.pkl
+
+# Logs
+*.log
+logs/
+
+# OS files
+.DS_Store
+Thumbs.db
