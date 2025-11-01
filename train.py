@@ -1,112 +1,119 @@
-import torch
+import os
+import json
 from transformers import (
-    AutoTokenizer,
-    AutoModelForSeq2SeqLM,
+    BertConfig,
+    BertForMaskedLM,
+    BertTokenizerFast,
+    DataCollatorForLanguageModeling,
     Trainer,
-    TrainingArguments,
-    EarlyStoppingCallback,
-    DataCollatorForSeq2Seq
+    TrainingArguments
 )
 from datasets import load_dataset
-import numpy as np
-import sacrebleu
 
-# 1. Configuration
-MODEL_NAME = "google/byt5-small"
-MODEL_OUTPUT_DIR = "./saved_model"
-MAX_LENGTH = 128 # From plan [cite: 56]
+# --- FILE PATHS ---
+TOKENIZER_DIR = 'data/tokenizer'
+TOKENIZER_FILE = os.path.join(TOKENIZER_DIR, 'kanglish_tokenizer.json')
+CORPUS_FILE = 'data/cleaned_corpus.txt'
+MODEL_OUTPUT_DIR = 'models/kanglish_bert_base'  # Where the final model will be saved
 
-# 2. Load Tokenizer and Model
-# We'll load in 8-bit to save costs/memory, as planned 
-tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-model = AutoModelForSeq2SeqLM.from_pretrained(
-    MODEL_NAME,
-    load_in_8bit=True, # Optimization
-    device_map="auto"  # Automatically uses GPU if available
-)
 
-# 3. Load and Tokenize Data
-print("Loading and tokenizing datasets...")
-dataset = load_dataset('csv', data_files={
-    'train': 'data/train.csv', 
-    'validation': 'data/val.csv'
-})
-
-def tokenize_data(examples):
-    # Input: Preprocessed Colloquial Kannada
-    inputs = tokenizer(
-        examples['source_text'], 
-        max_length=MAX_LENGTH, 
-        truncation=True, 
-        padding='max_length'
+def main():
+    """
+    Trains a Masked Language Model (like BERT) from scratch
+    on our cleaned Kanglish corpus.
+    """
+    print(f"Loading tokenizer from {TOKENIZER_DIR}...")
+    tokenizer = BertTokenizerFast(
+        tokenizer_file=TOKENIZER_FILE,
+        unk_token="[UNK]",
+        pad_token="[PAD]",
+        cls_token="[CLS]",
+        sep_token="[SEP]",
+        mask_token="[MASK]"
     )
-    
-    # Target: English Translation
-    with tokenizer.as_target_tokenizer():
-        labels = tokenizer(
-            examples['target_text'], 
-            max_length=MAX_LENGTH, 
-            truncation=True, 
-            padding='max_length'
+
+    # --- 1. Configure the Model ---
+
+    # --- (THIS IS THE FIX) ---
+    # Instead of tokenizer.vocab_size, we get the *exact* length
+    # of the vocabulary, which is more robust.
+    vocab_size = len(tokenizer.get_vocab())
+    print(f"Using explicit vocabulary size: {vocab_size}")
+    # --- (END FIX) ---
+
+    print("Configuring a new BERT model (tiny)...")
+    model_config = BertConfig(
+        vocab_size=vocab_size,  # Use our new robust variable
+        num_hidden_layers=4,
+        num_attention_heads=4,
+        intermediate_size=512,
+        hidden_size=256,
+        max_position_embeddings=512
+    )
+
+    model = BertForMaskedLM(config=model_config)
+    print(f"Model created with {model.num_parameters():,} parameters.")
+
+    # --- 2. Load and Tokenize the Dataset ---
+    print(f"Loading and tokenizing corpus from {CORPUS_FILE}...")
+    dataset = load_dataset('text', data_files={'train': CORPUS_FILE})
+
+    def tokenize_function(examples):
+        return tokenizer(
+            examples["text"],
+            truncation=True,
+            padding="max_length",
+            max_length=128
         )
-    
-    inputs['labels'] = labels['input_ids']
-    return inputs
 
-tokenized_datasets = dataset.map(tokenize_data, batched=True, remove_columns=['source_text', 'target_text'])
+    tokenized_dataset = dataset.map(
+        tokenize_function,
+        batched=True,
+        remove_columns=["text"]
+    )
 
-# 4. Evaluation Metric (chrF, as recommended [cite: 83, 116])
-def compute_metrics(eval_pred):
-    predictions, labels = eval_pred
-    
-    # Decode predictions
-    decoded_preds = tokenizer.batch_decode(predictions, skip_special_tokens=True)
-    
-    # Replace -100 in labels (padding)
-    labels = np.where(labels != -100, labels, tokenizer.pad_token_id)
-    decoded_labels = tokenizer.batch_decode(labels, skip_special_tokens=True)
-    
-    # Get chrF score
-    # Note: sacrebleu expects labels to be in a list of lists
-    decoded_labels_list = [[label] for label in decoded_labels]
-    chrf = sacrebleu.corpus_chrf(decoded_preds, decoded_labels_list)
-    
-    return {"chrf": chrf.score}
+    print(f"\nSample of tokenized data:")
+    print(tokenized_dataset['train'][0])
 
-# 5. Set Training Arguments (from plan [cite: 56])
-training_args = TrainingArguments(
-    output_dir=MODEL_OUTPUT_DIR,
-    num_train_epochs=5, # Plan suggests 3-5
-    learning_rate=2e-5,
-    per_device_train_batch_size=8,  # Lower for 8-bit
-    per_device_eval_batch_size=8,
-    gradient_accumulation_steps=4, # Optimization: Simulate batch size of 32
-    evaluation_strategy="epoch",
-    save_strategy="epoch",
-    optim="adamw_8bit", # 8-bit AdamW optimizer [cite: 62]
-    load_best_model_at_end=True,
-    metric_for_best_model="chrf", # Use our key metric
-    greater_is_better=True,
-    fp16=False, # 8-bit is used instead
-    report_to="none",
-)
+    # --- 3. Set up the Data Collator ---
+    data_collator = DataCollatorForLanguageModeling(
+        tokenizer=tokenizer,
+        mlm=True,
+        mlm_probability=0.15
+    )
 
-# 6. Initialize Trainer
-trainer = Trainer(
-    model=model,
-    args=training_args,
-    train_dataset=tokenized_datasets['train'],
-    eval_dataset=tokenized_datasets['validation'],
-    data_collator=DataCollatorForSeq2Seq(tokenizer, model=model),
-    compute_metrics=compute_metrics,
-    callbacks=[EarlyStoppingCallback(early_stopping_patience=2)] # From plan [cite: 62]
-)
+    # --- 4. Set up the Trainer ---
+    print("Configuring training arguments...")
+    training_args = TrainingArguments(
+        output_dir=MODEL_OUTPUT_DIR,
+        overwrite_output_dir=True,
+        num_train_epochs=5,
+        per_device_train_batch_size=16,
+        save_steps=10_000,
+        save_total_limit=2,
+        prediction_loss_only=True,
+        logging_steps=500,
+    )
 
-# 7. Start Fine-Tuning
-print("--- Starting End-to-End (ByT5) Fine-Tuning ---")
-trainer.train()
+    trainer = Trainer(
+        model=model,
+        args=training_args,
+        data_collator=data_collator,
+        train_dataset=tokenized_dataset["train"],
+    )
 
-# 8. Save the final model
-print("--- Fine-Tuning Complete. Saving model. ---")
-trainer.save_model(MODEL_OUTPUT_DIR)
-tokenizer.save_pretrained(MODEL_OUTPUT_DIR)
+    # --- 5. Start Training ---
+    print("\n--- Starting Model Training ---")
+    trainer.train()
+    print("--- Training Complete ---")
+
+    # --- 6. Save the Final Model ---
+    final_model_path = os.path.join(MODEL_OUTPUT_DIR, 'final')
+    trainer.save_model(final_model_path)
+    tokenizer.save_pretrained(final_model_path)
+    print(f"\nFinal model and tokenizer saved to: {final_model_path}")
+    print("This model is now ready to be loaded and fine-tuned for any task!")
+
+
+if __name__ == "__main__":
+    main()

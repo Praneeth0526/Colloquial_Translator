@@ -1,145 +1,123 @@
-import csv
-import random
+import csv, random, hashlib, os
+from pathlib import Path
 
-# --- 1. Define Templates and Placeholders ---
+random.seed(42)
 
-# [KN_PHRASE] will be a Kannada fragment
-# [EN_NOUN] [EN_VERB] [EN_ADJ] will be English words
+# Load seed pairs
+seed_path = Path("data/seed_sample.csv")
+rows = []
+with seed_path.open("r", encoding="utf-8") as f:
+    reader = csv.DictReader(f)
+    for r in reader:
+        rows.append({"colloquial_text": r["colloquial_text"], "english_translation": r["english_translation"]})
 
-templates = [
-    # --- Category: Tech / Work ---
-    {
-        "colloquial": "Ee [EN_NOUN] full [EN_ADJ] ide, check maadu.",
-        "english": "This [EN_NOUN] is really [EN_ADJ], please check it."
-    },
-    {
-        "colloquial": "Naale [EN_NOUN] ide, [EN_VERB] madbeku.",
-        "english": "There's a [EN_NOUN] tomorrow, we have to [EN_VERB] it."
-    },
-    {
-        "colloquial": "Nange aa [EN_NOUN] [EN_VERB] maadu.",
-        "english": "Please [EN_VERB] me that [EN_NOUN]."
-    },
-    {
-        "colloquial": "[EN_NOUN] [EN_VERB] maadi, nanage ping maadi.",
-        "english": "After you [EN_VERB] the [EN_NOUN], ping me."
-    },
-    {
-        "colloquial": "Ee [EN_NOUN] deploy aagideya?",
-        "english": "Has this [EN_NOUN] been deployed?"
-    },
-    {
-        "colloquial": "[EN_NOUN] down ide, [EN_NOUN_2] team ge update maadu.",
-        "english": "The [EN_NOUN] is down, update the [EN_NOUN_2] team."
-    },
-    {
-        "colloquial": "Morning stand-up [EN_VERB] madlilla.",
-        "english": "I didn't [EN_VERB] the morning stand-up."
-    },
+# Lexical variation banks (light-touch to avoid mistranslation)
+kanglish_variants = {
+    "tumba": ["tumba", "thumba", "tumcha"],  # colloquial spell variants
+    "full": ["full", "completely", "totally"],
+    "swalpa": ["swalpa", "slightly", "konja"],
+    "ivattu": ["ivattu", "ivathu", "today"],
+    "naale": ["naale", "nale", "tomorrow"],
+    "hogona": ["hogona", "hogonaa", "let's hogona"],
+    "madu": ["madu", "maadu", "madona"],
+    "bejar": ["bejar", "bajar", "bejjar"],
+}
 
-    # --- Category: Social / Daily Life ---
-    {
-        "colloquial": "Weekend en plan? [EN_VERB] madona.",
-        "english": "What's the plan for the weekend? Let's [EN_VERB]."
-    },
-    {
-        "colloquial": "Avanu totally [EN_ADJ] aagidaane.",
-        "english": "He is totally [EN_ADJ]."
-    },
-    {
-        "colloquial": "Traffic full [EN_ADJ] ide, late aaguthe.",
-        "english": "The traffic is fully [EN_ADJ], I'll be late."
-    },
-    {
-        "colloquial": "[EN_NOUN] [EN_VERB] maadide, 10 minutes baruthe.",
-        "english": "I just [EN_VERB]ed the [EN_NOUN], it will be here in 10 minutes."
-    },
-    {
-        "colloquial": "Aa [EN_NOUN] super aagittu, full [EN_ADJ].",
-        "english": "That [EN_NOUN] was super, fully [EN_ADJ]."
-    },
-    {
-        "colloquial": "Call [EN_VERB] aaythu, [EN_NOUN] issue.",
-        "english": "The call [EN_VERB]ed, it's a [EN_NOUN] issue."
-    },
-    {
-        "colloquial": "Naanu [EN_NOUN] ge reach aade.",
-        "english": "I reached the [EN_NOUN]."
-    },
-    {
-        "colloquial": "[EN_NOUN] book maadiya?",
-        "english": "Did you book the [EN_NOUN]?"
-    }
+english_synonyms = {
+    "very": ["very", "really", "quite", "super"],
+    "busy": ["busy", "occupied", "tied up"],
+    "cancel": ["canceled", "called off", "dropped"],
+    "crowded": ["crowded", "packed", "jammed"],
+    "happy": ["happy", "glad", "thrilled"],
+    "upset": ["upset", "down", "bummed"],
+    "quickly": ["quickly", "fast", "ASAP", "right away"],
+}
+
+# Topic scaffolds to maintain diversity
+topics = [
+    "daily_life","work_tech","emotions","opinions","travel_commute","social_plans",
+    "food_health","sports_fitness","weather","school_exam","finance","family","shopping",
+    "household","events","support","directions","appointments","maintenance","entertainment"
 ]
 
-# --- 2. Define Word Lists ---
+def safe_replace(text, mapping):
+    for k,v in mapping.items():
+        choice = random.choice(v)
+        text = text.replace(k, choice)
+    return text
 
-# You can expand these lists infinitely for more diversity
-english_nouns = [
-    "file", "code", "server", "app", "feature", "bug", "task", "meeting",
-    "presentation", "build", "deploy", "review", "call", "network",
-    "movie", "weekend", "plan", "party", "food", "ticket", "office",
-    "team", "database", "report", "email", "client"
-]
+def tweak_kanglish(k):
+    # Non-destructive micro-variants while keeping [translate: ...]
+    inner = k.strip()
+    # Replace within the [translate:...] segment only
+    if inner.startswith("[translate:") and inner.endswith("]"):
+        body = inner[len("[translate:"):-1]
+        body2 = safe_replace(body, kanglish_variants)
+        # Random punctuation tweaks
+        punct = random.choice([".", "!", ".", "…", "."])
+        if body2.endswith((".", "!", "?", "…")):
+            out_body = body2
+        else:
+            out_body = body2 + punct
+        return "[translate:" + out_body + "]"
+    return k
 
-english_verbs = [
-    "push", "pull", "commit", "deploy", "test", "debug", "check", "forward",
-    "update", "review", "join", "miss", "chill", "hangout", "order",
-    "book", "cancel", "drop", "postpone", "send", "attend"
-]
+def tweak_english(e):
+    out = e
+    for k, vals in english_synonyms.items():
+        if k in out.lower():
+            repl = random.choice(vals)
+            # simple case-insensitive swap
+            out = " ".join([repl if w.lower()==k else w for w in out.split()])
+    # Minor punctuation randomness
+    if out[-1] in ".!?":
+        pass
+    else:
+        out += random.choice([".", "!", "."])
+    return out
 
-english_adjectives = [
-    "confused", "buggy", "slow", "fast", "ready", "done", "jammed",
-    "pending", "complete", "busy", "free", "late", "early", "super",
-    "awesome", "boring", "tasty"
-]
+def hash_pair(c,e):
+    return hashlib.sha256((c+"\n"+e).encode("utf-8")).hexdigest()
 
-# --- 3. Generate the Dataset ---
+# Start with seed
+pool = list(rows)
+seen = { hash_pair(r["colloquial_text"], r["english_translation"]) for r in pool }
 
-def generate_dataset(filename="colloquial_dataset.csv", rows=1000):
-    print(f"Generating {rows} rows into {filename}...")
-    
-    with open(filename, mode='w', newline='', encoding='utf-8') as file:
-        writer = csv.writer(file)
-        
-        # Write the header
-        writer.writerow(["colloquial_text", "english_translation"])
-        
-        for _ in range(rows):
-            # Choose a random template
-            template = random.choice(templates)
-            
-            # Get random words
-            en_noun = random.choice(english_nouns)
-            en_verb = random.choice(english_verbs)
-            en_adj = random.choice(english_adjectives)
-            
-            # Handle templates that might need a second, different noun
-            en_noun_2 = random.choice(english_nouns)
-            while en_noun_2 == en_noun:
-                en_noun_2 = random.choice(english_nouns)
-            
-            # Populate the templates
-            colloquial = template["colloquial"].replace("[EN_NOUN_2]", en_noun_2)
-            colloquial = colloquial.replace("[EN_NOUN]", en_noun)
-            colloquial = colloquial.replace("[EN_VERB]", en_verb)
-            colloquial = colloquial.replace("[EN_ADJ]", en_adj)
-            
-            english = template["english"].replace("[EN_NOUN_2]", en_noun_2)
-            english = english.replace("[EN_NOUN]", en_noun)
-            english = english.replace("[EN_VERB]", en_verb)
-            # Handle verb conjugation simply
-            if "[EN_VERB]ed" in english:
-                english = english.replace("[EN_VERB]ed", f"{en_verb}ed")
-            else:
-                english = english.replace("[EN_VERB]", en_verb)
-            english = english.replace("[EN_ADJ]", en_adj)
-            
-            # Write the row
-            writer.writerow([colloquial, english])
-            
-    print(f"Successfully generated {filename}!")
+def derive_variants(base_k, base_e, n):
+    variants = []
+    for _ in range(n):
+        k2 = tweak_kanglish(base_k)
+        e2 = tweak_english(base_e)
+        h = hash_pair(k2, e2)
+        if h not in seen:
+            variants.append({"colloquial_text": k2, "english_translation": e2})
+            seen.add(h)
+    return variants
 
-# --- Run the generator ---
-if __name__ == "__main__":
-    generate_dataset(filename="colloquial_dataset.csv", rows=1000)
+target = 20000
+i = 0
+# Expand conservatively from each seed
+while len(pool) < target:
+    base = random.choice(rows)
+    # Try small batch per base to keep diversity
+    new_items = derive_variants(base["colloquial_text"], base["english_translation"], n=3)
+    # Filter obvious near-duplicates by length and identical strings
+    filtered = []
+    for it in new_items:
+        if it["colloquial_text"] != base["colloquial_text"] or it["english_translation"] != base["english_translation"]:
+            if 10 <= len(it["colloquial_text"]) <= 200 and 10 <= len(it["english_translation"]) <= 200:
+                filtered.append(it)
+    pool.extend(filtered)
+    i += 1
+    if i > 200000:  # escape hatch
+        break
+
+# Final de-dup and write CSV
+out_path = Path("data/kanglish_en_20000.csv")
+with out_path.open("w", encoding="utf-8", newline="") as f:
+    writer = csv.DictWriter(f, fieldnames=["colloquial_text","english_translation"])
+    writer.writeheader()
+    for r in pool[:target]:
+        writer.writerow(r)
+
+print(f"Wrote {min(len(pool), target)} rows to {out_path.resolve()}")

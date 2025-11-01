@@ -1,83 +1,118 @@
-# preprocess.py
 import pandas as pd
-from sklearn.model_selection import train_test_split
 import re
-from ai4bharat.transliteration import IndicXlit
 import sys
+import os
 
-# Initialize the transliterator (Roman -> Kannada)
-print("Loading transliteration model (ai4bharat)...")
-try:
-    # [cite_start]Use beam_width=10 as suggested in the plan for accuracy [cite: 28]
-    xlit = IndicXlit(source_lang='rom', target_lang='kan', beam_width=10)
-    print("Transliteration model loaded successfully.")
-except Exception as e:
-    print(f"FATAL ERROR: Could not load transliteration model. {e}", file=sys.stderr)
-    print("Please ensure you are in a compatible Python environment (e.g., 3.10) and 'ai4bharat-transliteration' is installed.", file=sys.stderr)
-    sys.exit(1) # Exit the script with an error
+# --- FILE PATHS ---
+# This is our new main dataset
+RAW_CORPUS_FILE = 'data/rawtext.txt'
 
-def pre_normalize_kannada(text: str):
+# This is our word-level dictionary (we'll use this later for vocabulary)
+LEXICON_FILE = 'data/Train_Kanglish.csv'
+
+# --- OUTPUT FILE ---
+# The output will be a single, clean text file
+DATA_DIR = 'data'
+CLEANED_CORPUS_FILE = os.path.join(DATA_DIR, 'cleaned_corpus.txt')
+
+
+def pre_normalize_romanized(text: str):
     """
-    Applies rule-based cleanup and script standardization (transliteration).
+    Applies rule-based cleanup for Kannada-English code-mixed text.
+    (This is the same excellent function you provided)
     """
-    # [cite_start]1. Rule-based slang/abbreviation mapping (from plan [cite: 31, 32])
-    # You should expand this dictionary
-    slang_map = {
-        "maga": "snehita",
-        "guru": "snehita", # Example from plan 
-        "hogta idini": "hoguttiddene" # Example from plan [cite: 32]
+    if not isinstance(text, str):
+        return ""  # Handle potential empty/NaN rows
+
+    # Clean whitespace and normalize
+    text = re.sub(r'\s+', ' ', text.strip())
+
+    # Common Kannada romanization normalizations
+    romanization_fixes = {
+        # Double letters
+        r'(\w)\1{2,}': r'\1\1',  # Reduce multiple repeated chars to double
+
+        # Common Kannada sound variations
+        r'\banu\b': 'anu',
+        r'\bhogta\b': 'hogutta',
+        r'\bidini\b': 'iddene',
+        r'\bmaga\b': 'maga',
+        r'\bguru\b': 'guru',
+
+        # English contractions
+        r"won't": "will not",
+        r"can't": "cannot",
+        r"n't": " not",
+        r"'re": " are",
+        r"'ve": " have",
+        r"'ll": " will",
+        r"'d": " would"
     }
-    for k, v in slang_map.items():
-        text = re.sub(r'\b' + re.escape(k) + r'\b', v, text, flags=re.IGNORECASE)
-    
-    # 2. Check if text is Romanized (Latin script)
-    is_romanized = any(c in 'abcdefghijklmnopqrstuvwxyz' for c in text.lower())
-    
-    if is_romanized:
-        # [cite_start]Use the AI4Bharat model to convert Roman -> Native Kannada script [cite: 27]
-        try:
-            result = xlit.transliterate(text, top_k=1)
-            return result[0] # Return the top transliterated string
-        except Exception as e:
-            print(f"Warning: Transliteration failed for '{text}'. Error: {e}")
-            return text # Return original text on failure
-    
-    # 3. If not Romanized, just return the text with slang fixed
-    return text
+
+    for pattern, replacement in romanization_fixes.items():
+        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+
+    # Remove excessive punctuation
+    text = re.sub(r'[.]{2,}', '.', text)
+    text = re.sub(r'[!]{2,}', '!', text)
+    text = re.sub(r'[?]{2,}', '?', text)
+
+    return text.strip()
+
 
 def main():
-    # Load your raw, two-column (colloquial_text, english_translation) dataset
+    """
+    Main preprocessing function to clean the raw text corpus
+    from rawtext.txt.
+    """
+    os.makedirs(DATA_DIR, exist_ok=True)
+
+    print(f"Loading raw corpus from {RAW_CORPUS_FILE}...")
     try:
-        df = pd.read_csv('data/raw_data.csv')
+        with open(RAW_CORPUS_FILE, 'r', encoding='utf-8') as f:
+            raw_lines = f.readlines()
     except FileNotFoundError:
-        print("Error: 'data/raw_data.csv' not found.", file=sys.stderr)
-        print("Please place your 'colloquial_dataset.csv' as 'data/raw_data.csv'.", file=sys.stderr)
+        print(f"Error: {RAW_CORPUS_FILE} not found. Make sure it's in the correct path.")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error reading file: {e}")
         sys.exit(1)
 
-    if not {'colloquial_text', 'english_translation'}.issubset(df.columns):
-        print("Error: CSV must contain 'colloquial_text' and 'english_translation' columns.", file=sys.stderr)
-        sys.exit(1)
+    print(f"Found {len(raw_lines)} raw lines.")
 
-    print(f"Loaded {len(df)} raw examples.")
+    cleaned_lines = []
+    processed_count = 0
+    for line in raw_lines:
+        clean_line = pre_normalize_romanized(line)
 
-    # Apply the preprocessing pipeline to the colloquial text
-    print("Applying preprocessing (transliteration and rule-based cleanup)...")
-    df['source_text'] = df['colloquial_text'].apply(pre_normalize_kannada)
-    
-    # The target text is just the English translation
-    df['target_text'] = df['english_translation']
-    
-    processed_df = df[['source_text', 'target_text']].dropna()
-    
-    # [cite_start]Split the data (80/20) [cite: 42]
-    train_df, val_df = train_test_split(processed_df, test_size=0.2, random_state=42)
+        # Filter out empty or very short lines
+        if len(clean_line) > 3:
+            cleaned_lines.append(clean_line)
+        processed_count += 1
 
-    train_df.to_csv('data/train.csv', index=False)
-    val_df.to_csv('data/val.csv', index=False)
-    
-    print(f"Successfully processed and saved:")
-    print(f"- {len(train_df)} training examples to data/train.csv")
-    print(f"- {len(val_df)} validation examples to data/val.csv")
+    print(f"Processed {processed_count} lines. Kept {len(cleaned_lines)} clean lines.")
+
+    # Save the new, clean corpus to a single text file
+    with open(CLEANED_CORPUS_FILE, 'w', encoding='utf-8') as f:
+        for line in cleaned_lines:
+            f.write(line + '\n')
+
+    print(f"\nSuccessfully saved clean corpus to {CLEANED_CORPUS_FILE}")
+    print(f"This file is now ready for training.")
+
+    # We can still load the lexicon to get stats, as the old script did
+    try:
+        kanglish_df = pd.read_csv(LEXICON_FILE)
+        print(f"\nAlso loaded {len(kanglish_df)} words from lexicon {LEXICON_FILE}.")
+    except Exception as e:
+        print(f"\nWarning: Could not load {LEXICON_FILE}. {e}")
+
+    print("\nSample of cleaned data:")
+    for line in cleaned_lines[:5]:
+        print(f"  > {line}")
+
+    return
+
 
 if __name__ == "__main__":
     main()
