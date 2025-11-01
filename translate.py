@@ -1,8 +1,9 @@
 import os
-from transformers import EncoderDecoderModel, BertTokenizerFast
 import torch
+from transformers import EncoderDecoderModel, BertTokenizerFast
 
 # --- FILE PATHS ---
+# This should point to the final model directory saved by the trainer
 MODEL_PATH = 'models/kanglish_translator/final'
 
 
@@ -14,6 +15,7 @@ def main():
 
     if not os.path.exists(MODEL_PATH):
         print(f"Error: Model directory not found at {MODEL_PATH}")
+        print("Please ensure the path is correct and you have trained the model.")
         return
 
     print(f"Loading translator model from: {MODEL_PATH}")
@@ -22,10 +24,14 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    # Load the model and tokenizer
-    tokenizer = BertTokenizerFast.from_pretrained(MODEL_PATH)
-    model = EncoderDecoderModel.from_pretrained(MODEL_PATH).to(device)
-    model.eval()  # Set model to evaluation mode
+    # Load the model and the single tokenizer
+    try:
+        tokenizer = BertTokenizerFast.from_pretrained(MODEL_PATH)
+        model = EncoderDecoderModel.from_pretrained(MODEL_PATH).to(device)
+        model.eval()  # Set model to evaluation mode
+    except Exception as e:
+        print(f"Error loading model/tokenizer: {e}")
+        return
 
     print("\n--- Kanglish Translator Ready ---")
     print("Type a Kanglish sentence and press Enter.")
@@ -39,8 +45,7 @@ def main():
             if not text.strip():
                 continue
 
-            # --- This is the fix ---
-            # 1. Manually tokenize the input
+            # 1. Tokenize the input text
             inputs = tokenizer(
                 text,
                 padding="max_length",
@@ -54,21 +59,22 @@ def main():
             attention_mask = inputs.attention_mask.to(device)
 
             # 3. Generate the translation
-            # We explicitly pass the attention_mask here
             with torch.no_grad():
                 outputs = model.generate(
                     input_ids,
                     attention_mask=attention_mask,
                     max_length=64,
-                    num_beams=4,  # Use beam search for better results
+                    num_beams=5,  # Use beam search for better results
                     early_stopping=True
                 )
 
             # 4. Decode the output
             translation = tokenizer.decode(outputs[0], skip_special_tokens=True)
-            # --- End fix ---
 
-            print(f"English  > {translation}\n")
+            # Post-process to normalize spaces
+            clean_translation = " ".join(translation.split())
+
+            print(f"English  > {clean_translation}\n")
 
         except Exception as e:
             print(f"An error occurred: {e}")

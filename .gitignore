@@ -11,6 +11,9 @@ venv/
 
 # Ignore data files
 data/
+*.txt
+kn.txt
+train.kn
 
 # Ignore other large directories and archives
 Zips/
@@ -20,4 +23,7 @@ NTREX_kn_en_benchmark/
 # Ignore Python cache
 __pycache__/
 *.pyc
-
+Resources and workflow/
+.vscode/
+.idea/
+training_reports/
