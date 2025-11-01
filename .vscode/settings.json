@@ -1,0 +1,23 @@
+{
+    "python-envs.pythonProjects": [],
+    "python.analysis.exclude": [
+        "**/kn.txt",
+        "**/train.kn",
+        "**/venv/**",
+        "**/flan_t5_cpu_model/**",
+        "**/trained_model/**",
+        "**/*.txt",
+        "**/*.kn"
+    ],
+    "files.exclude": {
+        "**/kn.txt": true,
+        "**/train.kn": true,
+        "**/venv": true,
+        "**/flan_t5_cpu_model": true,
+        "**/trained_model": true
+    },
+    "python.analysis.autoImportCompletions": true,
+    "python.analysis.memory.keepLibraryAst": false,
+    "python.analysis.indexing": false,
+    "python.analysis.userFileIndexingLimit": 100
+}

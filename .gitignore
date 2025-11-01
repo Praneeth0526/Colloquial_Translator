@@ -1,0 +1,23 @@
+# Ignore model files and checkpoints
+*.safetensors
+*.pt
+*.bin
+models/
+trained_model/
+flan_t5_cpu_model/
+
+# Ignore virtual environment
+venv/
+
+# Ignore data files
+data/
+
+# Ignore other large directories and archives
+Zips/
+DravidianCodeMix-2020/
+NTREX_kn_en_benchmark/
+
+# Ignore Python cache
+__pycache__/
+*.pyc
+
